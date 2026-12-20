@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; worker-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14191d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="LightField">
+<meta name="description" content="Captura HDRI 360° com bracketing real e exportação EXR/HDR para Blender.">
+<title>LightField</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="css/app.css">
+<script src="assets/lucide.min.js" defer></script>
+<script type="module" src="js/main.js"></script>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand"><span class="brandmark"><i data-lucide="aperture"></i></span><div><strong>LightField</strong><small>HDRI Capture</small></div></div>
+    <button class="icon-btn" id="btn-settings" aria-label="Configurações"><i data-lucide="settings-2"></i></button>
+  </header>
+  <div class="session" id="session-bar" hidden>
+    <div><div class="session-name" id="session-name">—</div><div class="mode" id="session-mode"><span></span> —</div></div>
+    <div class="session-progress"><strong id="count">0/0</strong><small>direções</small></div>
+  </div>
+  <div class="track" id="track" role="progressbar" aria-label="Direções capturadas" aria-valuemin="0" aria-valuenow="0" hidden><span id="progress"></span></div>
+
+  <main>
+  <!-- SESSÕES -->
+  <section id="page-sessions" class="page">
+    <div class="panel-title"><div><h2>Sessões</h2><p>Tudo fica salvo só neste aparelho.</p></div></div>
+    <div class="grid2">
+      <button class="primary-btn" id="new-real"><i data-lucide="camera"></i> Nova captura real</button>
+      <button class="ghost-btn" id="new-demo"><i data-lucide="flask-conical"></i> Demonstração</button>
+    </div>
+    <div class="grid2">
+      <label class="ghost-btn file-btn"><i data-lucide="file-archive"></i> Importar ZIP<input type="file" id="import-zip" accept=".zip,application/zip" hidden></label>
+      <label class="ghost-btn file-btn"><i data-lucide="layers"></i> Fundir 360° externos<input type="file" id="import-360" accept="image/jpeg,image/png" multiple hidden></label>
+    </div>
+    <div class="row-title">Salvas</div>
+    <div id="session-list" class="list"></div>
+    <div class="row-title">Armazenamento</div>
+    <div class="note" id="storage-info">—</div>
+    <button class="small-btn" id="persist"><i data-lucide="hard-drive"></i> Pedir armazenamento persistente</button>
+    <div class="note warn"><i data-lucide="triangle-alert"></i><p>O Safari pode apagar dados de sites. <b>Exporte o ZIP de cada sessão</b> antes de limpar o navegador ou desinstalar o app.</p></div>
+  </section>
+
+  <!-- CAPTURA -->
+  <section id="page-camera" class="page" hidden>
+    <div id="viewfinder" class="viewfinder">
+      <video id="video" playsinline muted autoplay></video>
+      <canvas id="demo-canvas" hidden></canvas>
+      <div class="shade"></div>
+      <div class="top-overlay">
+        <span class="camera-tag" id="tag-mode"><i data-lucide="scan-line"></i> —</span>
+        <span class="angles" id="angles">—</span>
+        <span class="camera-tag" id="tag-res">—</span>
+      </div>
+      <div class="gridlines"></div>
+      <div class="horizon" id="horizon"></div>
+      <div id="target" class="target not-aligned"><div class="ring"><span></span><b></b><svg viewBox="0 0 36 36" class="hold"><circle cx="18" cy="18" r="16" id="hold-arc"/></svg></div><div class="target-label" id="target-label">—</div></div>
+      <div class="corner tl"></div><div class="corner tr"></div><div class="corner bl"></div><div class="corner br"></div>
+      <div class="view-bottom"><span id="alignment"><span class="signal"></span> —</span><span id="guidance">—</span></div>
+      <div class="flash" id="flash"></div>
+      <div class="start-overlay" id="start-overlay">
+        <button class="primary-btn" id="start-camera"><i data-lucide="power"></i> Iniciar câmera e sensores</button>
+        <p id="start-note">O iPhone pedirá permissão para câmera e movimento.</p>
+      </div>
+      <div class="start-overlay" id="portrait-overlay" hidden><p><i data-lucide="smartphone"></i> Segure o iPhone na vertical (retrato).</p></div>
+    </div>
+    <div class="capture-controls">
+      <button class="secondary-btn" id="btn-recenter"><i data-lucide="locate-fixed"></i><span>Recentralizar</span></button>
+      <button class="secondary-btn" id="btn-auto" aria-pressed="true"><i data-lucide="timer"></i><span>Auto</span></button>
+      <button id="shutter" class="shutter" aria-label="Capturar direção"><span><i data-lucide="camera"></i></span></button>
+      <button class="secondary-btn" id="btn-repeat"><i data-lucide="rotate-ccw"></i><span>Repetir</span></button>
+      <button class="secondary-btn" id="btn-skip"><i data-lucide="skip-forward"></i><span>Pular</span></button>
+    </div>
+    <div id="status" class="status" aria-live="polite">—</div>
+    <div class="camera-params" id="params"></div>
+    <div class="chips" id="cap-chips"></div>
+    <div class="bracket-head"><div><strong id="bracket-title">Bracketing</strong><small id="bracket-desc">—</small></div><button class="small-btn" id="edit-bracket"><i data-lucide="sliders-horizontal"></i> Ajustar</button></div>
+    <div id="brackets" class="brackets"></div>
+  </section>
+
+  <!-- COBERTURA -->
+  <section id="page-coverage" class="page" hidden>
+    <div class="panel-title"><div><h2>Cobertura esférica</h2><p>360° × 180° · medida pelos quadros capturados</p></div><strong id="coverage-percent">0%</strong></div>
+    <div class="coverage-map" id="coverage-map"><canvas id="coverage-canvas" width="720" height="360" aria-hidden="true"></canvas><div class="map-dots" id="map-dots"></div>
+      <span class="map-label top">+90°</span><span class="map-label mid">0°</span><span class="map-label bottom">−90°</span></div>
+    <div class="map-labels"><span>−180°</span><span>−90°</span><span>0°</span><span>90°</span><span>180°</span></div>
+    <div class="legend"><span><b class="dot success"></b> Capturado</span><span><b class="dot warn"></b> Revisar</span><span><b class="dot current"></b> Próximo</span><span><b class="dot"></b> Pendente</span></div>
+    <div class="coverage-info"><div>Fotos registradas<strong id="photos">0</strong></div><div>Direções concluídas<strong id="directions">0/0</strong></div></div>
+    <div class="row-title">Ponto selecionado</div>
+    <div class="selected-point"><span class="point-icon"><i data-lucide="crosshair"></i></span><div><strong id="sel-name">—</strong><small id="sel-detail">—</small></div><span id="sel-state">—</span></div>
+    <div class="grid2">
+      <button class="primary-btn" id="go-point"><i data-lucide="camera"></i> Capturar ponto</button>
+      <button class="ghost-btn" id="anchor-point"><i data-lucide="anchor"></i> Reancorar aqui</button>
+    </div>
+    <div class="note">“Reancorar” corrige a deriva do giroscópio: aponte para um ponto já capturado e toque, o app volta a alinhar a bússola relativa por ele. Use ao retomar uma sessão.</div>
+  </section>
+
+  <!-- RESULTADO -->
+  <section id="page-result" class="page" hidden>
+    <div class="panel-title"><div><h2>Panorama HDRI</h2><p>Projeção equiretangular 2:1</p></div><span class="sample-label" id="verdict">Não processado</span></div>
+    <div class="setting-row"><label for="resolution">Resolução</label><select id="resolution"></select></div>
+    <button class="primary-btn" id="process"><i data-lucide="cpu"></i> Processar panorama</button>
+    <div class="progress" id="proc-progress" hidden><div class="track"><span id="proc-bar"></span></div><small id="proc-step">—</small></div>
+    <div id="result-view" hidden>
+      <div class="panorama" id="pano-wrap"><canvas id="pano-canvas"></canvas><div class="pano-badge" id="pano-badge">2:1 · 360°</div></div>
+      <div class="seg"><button class="seg-btn selected" data-view="sphere">Navegar 360°</button><button class="seg-btn" data-view="flat">Plano 2:1</button></div>
+      <div class="result-help" id="result-help"><i data-lucide="info"></i><p>—</p></div>
+      <div class="row-title">Visualização (não altera o arquivo)</div>
+      <div class="range-label"><label for="preview-ev">Exposição da prévia</label><strong id="preview-ev-value">0 EV</strong></div>
+      <input type="range" id="preview-ev" min="-6" max="6" step=".5" value="0">
+      <div class="row-title">Exportar</div>
+      <div class="grid2">
+        <button class="ghost-btn" data-export="exr"><i data-lucide="download"></i> OpenEXR</button>
+        <button class="ghost-btn" data-export="hdr"><i data-lucide="download"></i> Radiance .hdr</button>
+        <button class="ghost-btn" data-export="jpg"><i data-lucide="image"></i> Prévia JPEG</button>
+        <button class="ghost-btn" data-export="report"><i data-lucide="file-text"></i> Relatório</button>
+      </div>
+      <div class="setting-row"><span>Espaço de cor (EXR/HDR)</span><strong>Linear Rec.709/sRGB</strong></div>
+      <div class="row-title">Relatório de captura</div>
+      <div id="report" class="report"></div>
+    </div>
+    <button class="ghost-btn wide" id="export-zip"><i data-lucide="file-archive"></i> Exportar sessão (ZIP: originais + metadados)</button>
+  </section>
+
+  <!-- CONFIGURAÇÕES -->
+  <section id="page-settings" class="page" hidden>
+    <div class="panel-title"><div><h2>Configurações</h2><p>Captura e exposição</p></div></div>
+    <div class="row-title">Câmera</div>
+    <label class="setting-row"><span>Dispositivo</span><select id="cfg-device"><option value="">Traseira (padrão)</option></select></label>
+    <label class="setting-row"><span>Resolução do vídeo</span><select id="cfg-res"><option value="max43">Máxima 4:3</option><option value="uhd">4K 16:9</option><option value="hd">1080p</option></select></label>
+    <label class="setting-row"><span>Método de captura</span><select id="cfg-method"><option value="frame">Quadro do vídeo</option><option value="photo">ImageCapture.takePhoto</option></select></label>
+    <div class="row-title">Bracketing (limitado ao que a câmera anuncia)</div>
+    <label class="setting-row"><span>Quantidade de exposições</span><select id="cfg-n"><option value="1">1 (LDR)</option><option value="3">3 fotos</option><option value="5">5 fotos</option><option value="7">7 fotos</option></select></label>
+    <label class="setting-row"><span>Intervalo</span><select id="cfg-step"><option value="0.5">0,5 EV</option><option value="1">1 EV</option><option value="1.5">1,5 EV</option><option value="2">2 EV</option><option value="3">3 EV</option></select></label>
+    <div class="range-box"><small>Sequência que será pedida</small><strong id="cfg-seq">—</strong><small id="cfg-limit"></small></div>
+    <div class="row-title">Geometria</div>
+    <label class="setting-row"><span>Campo de visão horizontal (°)</span><input id="cfg-hfov" type="number" min="20" max="140" step="0.1"></label>
+    <label class="setting-row"><span>Campo de visão vertical (°)</span><input id="cfg-vfov" type="number" min="20" max="140" step="0.1"></label>
+    <label class="setting-row"><span>Distorção radial k1</span><input id="cfg-k1" type="number" min="-0.3" max="0.3" step="0.005"></label>
+    <label class="setting-row"><span>Sobreposição</span><select id="cfg-overlap"><option value="0.2">20%</option><option value="0.25">25%</option><option value="0.3">30%</option><option value="0.4">40%</option></select></label>
+    <div class="range-box"><small>Plano resultante</small><strong id="cfg-plan">—</strong></div>
+    <button class="ghost-btn wide" id="calibrate"><i data-lucide="ruler"></i> Calibrar campo de visão</button>
+    <div class="calib" id="calib" hidden><p id="calib-text">—</p><button class="primary-btn" id="calib-mark">Marcar</button></div>
+    <div class="row-title">Guia de alinhamento</div>
+    <label class="setting-row"><span>Tolerância de alinhamento</span><select id="cfg-tol"><option value="2">2°</option><option value="3">3°</option><option value="5">5°</option></select></label>
+    <label class="setting-row"><span>Tempo estável antes de capturar</span><select id="cfg-hold"><option value="400">0,4 s</option><option value="700">0,7 s</option><option value="1200">1,2 s</option><option value="2000">2 s</option></select></label>
+    <label class="setting-row"><span>Rotação máxima “estável”</span><select id="cfg-still"><option value="3">3°/s</option><option value="6">6°/s</option><option value="10">10°/s</option></select></label>
+    <button class="primary-btn" id="save-settings"><i data-lucide="check-circle"></i> Aplicar configurações</button>
+    <div class="note" id="settings-note">—</div>
+    <div class="row-title">Diagnóstico</div>
+    <a class="ghost-btn wide" href="diagnostico.html"><i data-lucide="stethoscope"></i> Abrir diagnóstico de hardware</a>
+    <div class="note">LightField v<span id="version"></span> · processamento local, sem servidor. Panorama de demonstração: Ballawley Park, Poly Haven (CC0). Ícones: Lucide (ISC).</div>
+  </section>
+  </main>
+
+  <nav aria-label="Navegação do aplicativo">
+    <button class="nav-btn selected" data-page="sessions"><i data-lucide="folder-open"></i><span>Sessões</span></button>
+    <button class="nav-btn" data-page="camera"><i data-lucide="camera"></i><span>Captura</span></button>
+    <button class="nav-btn" data-page="coverage"><i data-lucide="globe"></i><span>Cobertura</span></button>
+    <button class="nav-btn" data-page="result"><i data-lucide="image"></i><span>Resultado</span></button>
+  </nav>
+</div>
+<div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

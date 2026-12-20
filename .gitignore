@@ -1,0 +1,14 @@
+node_modules/
+dist/
+test-output/
+# capturas e exports nunca vão para o repositório público
+*.zip
+*.exr
+*.hdr
+*.jpg
+!app/assets/demo-panorama.jpg
+sessions/
+.claude/
+__pycache__/
+*.pyc
+.claude/settings.local.json

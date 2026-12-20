@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>LightField • Diagnóstico</title>
+<style>
+:root{color-scheme:light dark;font-family:system-ui,-apple-system,sans-serif;--ok:light-dark(#007d69,#5de0bd);--no:light-dark(#a35d00,#f6d288);--mu:light-dark(#5d6973,#93a0aa);--ln:#8884}
+body{margin:0 auto;max-width:720px;padding:calc(16px + env(safe-area-inset-top)) 14px 40px}h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:22px 0 8px}p{line-height:1.5;font-size:14px;margin:6px 0}
+.buttons{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}button{font:inherit;font-size:14px;min-height:44px;padding:8px 13px;border:1px solid var(--ln);border-radius:10px;background:light-dark(#fff,#20272c);color:inherit}button:disabled{opacity:.4}
+video{display:block;background:#202020;width:100%;max-height:300px;object-fit:contain;border-radius:12px;margin:10px 0}
+table{width:100%;border-collapse:collapse;font-size:13px}td{padding:6px 4px;border-bottom:1px solid var(--ln);vertical-align:top}td:first-child{width:46%}
+.ok{color:var(--ok);font-weight:600}.no{color:var(--no);font-weight:600}.mu{color:var(--mu)}
+pre{padding:10px;border:1px solid var(--ln);border-radius:10px;font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto}
+#status{min-height:22px;font-weight:600}#shots{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}#shots img{width:100%;border-radius:6px}figure{margin:0}figcaption{font-size:11px}#shots:empty{display:none}
+a{color:var(--ok)}
+</style></head>
+<body>
+<h1>LightField — Diagnóstico de hardware</h1>
+<p>Abra <b>por HTTPS no Safari do iPhone</b>. Testa o que o navegador realmente permite: câmera, resolução, controles de exposição (com <b>medição nos pixels</b>), foto, sensores e armazenamento. Nenhuma imagem sai do aparelho. Envie o relatório JSON ao desenvolvedor.</p>
+<p class="mu">“Anunciado” = aparece em getCapabilities. “Efetivo” = getSettings mudou <i>e</i> o brilho medido mudou. Um recurso só conta como disponível se for efetivo.</p>
+<div class="buttons"><button id="b-all">1 · Câmera + sensores</button><button id="b-exp" disabled>2 · Testar exposição</button><button id="b-res" disabled>3 · Testar resoluções</button><button id="b-photo" disabled>4 · Foto × quadro</button></div>
+<video id="video" autoplay playsinline muted></video>
+<p id="status" role="status">Toque em 1 para começar (o iPhone pedirá permissões).</p>
+<h2>Resumo</h2><table id="summary"></table>
+<div id="shots"></div>
+<div class="buttons"><button id="b-save">Salvar relatório JSON</button><button id="b-copy">Copiar JSON</button><a href="index.html" style="align-self:center">← voltar ao app</a></div>
+<h2>Relatório completo</h2><pre id="report"></pre>
+<script>
+'use strict';
+const $ = id => document.getElementById(id), sleep = ms => new Promise(r => setTimeout(r, ms));
+const LIN = Array.from({ length: 256 }, (_, i) => { const c = i / 255; return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+let stream = null, track = null, busy = false;
+const R = {
+  date: new Date().toISOString(), userAgent: navigator.userAgent, secureContext: isSecureContext,
+  standalone: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
+  features: {
+    getUserMedia: !!navigator.mediaDevices?.getUserMedia, ImageCapture: typeof ImageCapture === 'function',
+    DeviceOrientationEvent: typeof DeviceOrientationEvent !== 'undefined', orientationPermissionAPI: typeof DeviceOrientationEvent?.requestPermission === 'function',
+    DeviceMotionEvent: typeof DeviceMotionEvent !== 'undefined', OffscreenCanvas: typeof OffscreenCanvas === 'function',
+    CompressionStream: typeof CompressionStream === 'function', DecompressionStream: typeof DecompressionStream === 'function',
+    requestVideoFrameCallback: 'requestVideoFrameCallback' in HTMLVideoElement.prototype, wakeLock: 'wakeLock' in navigator,
+    indexedDB: 'indexedDB' in window, serviceWorker: 'serviceWorker' in navigator, WebGL2: !!document.createElement('canvas').getContext('webgl2'),
+    WebGPU: 'gpu' in navigator, share: 'share' in navigator, deviceMemory: navigator.deviceMemory ?? null, hardwareConcurrency: navigator.hardwareConcurrency ?? null,
+    devicePixelRatio: devicePixelRatio, screen: `${screen.width}×${screen.height}`,
+  },
+  supportedConstraints: navigator.mediaDevices?.getSupportedConstraints?.() ?? null,
+  devices: null, camera: null, exposureTests: [], resolutionTests: [], photoTest: null, sensors: { orientationEvents: 0, motionEvents: 0, orientation: null, motion: null, permission: null },
+  storage: null, moduleWorker: null, notes: [],
+};
+const show = () => { $('report').textContent = JSON.stringify(R, null, 2); summary(); };
+const say = t => $('status').textContent = t;
+const settings = () => { try { return track?.getSettings?.() ?? {}; } catch { return {}; } };
+
+function meter() {
+  const v = $('video'), c = meter.c ??= Object.assign(document.createElement('canvas'), { width: 64, height: 48 }), x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(v, 0, 0, c.width, c.height); const d = x.getImageData(0, 0, c.width, c.height).data; let s = 0, clip = 0;
+  for (let i = 0; i < d.length; i += 4) { s += 0.2126 * LIN[d[i]] + 0.7152 * LIN[d[i + 1]] + 0.0722 * LIN[d[i + 2]]; if (Math.max(d[i], d[i + 1], d[i + 2]) > 250) clip++; }
+  return { mean: s / (d.length / 4), clipped: clip / (d.length / 4) };
+}
+async function settle(maxMs = 3000) {
+  const t0 = performance.now(); let prev = null, calm = 0;
+  while (performance.now() - t0 < maxMs) {
+    await new Promise(r => $('video').requestVideoFrameCallback ? $('video').requestVideoFrameCallback(r) : setTimeout(r, 40));
+    const m = meter().mean; if (prev != null && Math.abs(m - prev) / Math.max(prev, 1e-4) < 0.015) calm++; else calm = 0; prev = m;
+    if (calm >= 3 && performance.now() - t0 > 300) return Math.round(performance.now() - t0);
+  }
+  return null;
+}
+
+async function startCamera(video = { facingMode: { ideal: 'environment' }, width: { ideal: 4032 }, height: { ideal: 3024 } }) {
+  stream?.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({ audio: false, video });
+  track = stream.getVideoTracks()[0]; $('video').srcObject = stream; await $('video').play();
+  for (let i = 0; i < 40 && !$('video').videoWidth; i++) await sleep(50);
+}
+
+$('b-all').onclick = async () => {
+  // sensor permission first, inside the tap (iOS)
+  const asks = [];
+  if (typeof DeviceOrientationEvent?.requestPermission === 'function') asks.push(DeviceOrientationEvent.requestPermission());
+  if (typeof DeviceMotionEvent?.requestPermission === 'function') asks.push(DeviceMotionEvent.requestPermission());
+  const camP = (async () => {
+    if (!isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error('Sem getUserMedia: abra por HTTPS.');
+    await startCamera();
+  })();
+  R.sensors.permission = (await Promise.allSettled(asks)).map(r => r.value ?? String(r.reason));
+  try {
+    await camP;
+    R.camera = { label: track.label, capabilities: track.getCapabilities?.() ?? null, settings: settings(), frame: `${$('video').videoWidth}×${$('video').videoHeight}` };
+    R.devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput').map(d => d.label || '(sem rótulo)');
+    if (typeof ImageCapture === 'function') { try { const ic = new ImageCapture(track); R.camera.photoCapabilities = ic.getPhotoCapabilities ? await ic.getPhotoCapabilities() : 'getPhotoCapabilities ausente'; R.camera.photoSettings = ic.getPhotoSettings ? await ic.getPhotoSettings() : null; } catch (e) { R.camera.imageCaptureError = String(e); } }
+    ['b-exp', 'b-res', 'b-photo'].forEach(id => $(id).disabled = false);
+    say('Câmera ativa. Gire o iPhone para testar os sensores; depois toque em 2.');
+  } catch (e) { R.camera = { error: String(e) }; say('Falha na câmera: ' + e.message); }
+  const est = await navigator.storage?.estimate?.().catch(() => null);
+  R.storage = { usage: est?.usage ?? null, quota: est?.quota ?? null, persisted: await navigator.storage?.persisted?.().catch(() => null) };
+  try { const w = new Worker(URL.createObjectURL(new Blob(['postMessage(typeof OffscreenCanvas)'], { type: 'text/javascript' })), { type: 'module' }); R.moduleWorker = await new Promise(r => { w.onmessage = e => r('ok, OffscreenCanvas no worker: ' + e.data); w.onerror = e => r('erro: ' + e.message); setTimeout(() => r('sem resposta'), 3000); }); w.terminate(); } catch (e) { R.moduleWorker = 'erro: ' + e; }
+  try { const db = await new Promise((res, rej) => { const q = indexedDB.open('lf-diag', 1); q.onupgradeneeded = () => q.result.createObjectStore('b'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); }); await new Promise((res, rej) => { const t = db.transaction('b', 'readwrite'); t.objectStore('b').put(new Blob(['x'.repeat(1000)]), 'k'); t.oncomplete = res; t.onerror = () => rej(t.error); }); R.indexedDBBlob = 'ok'; db.close(); indexedDB.deleteDatabase('lf-diag'); } catch (e) { R.indexedDBBlob = 'erro: ' + e; }
+  show();
+};
+
+let lastShow = 0;
+addEventListener('deviceorientation', e => { if (e.alpha == null) return; R.sensors.orientationEvents++; R.sensors.orientation = { alpha: e.alpha, beta: e.beta, gamma: e.gamma, absolute: e.absolute, webkitCompassHeading: e.webkitCompassHeading ?? null }; if (Date.now() - lastShow > 700) { lastShow = Date.now(); show(); } });
+addEventListener('devicemotion', e => { R.sensors.motionEvents++; const r = e.rotationRate, a = e.accelerationIncludingGravity; R.sensors.motion = { rotationRate: r ? { alpha: r.alpha, beta: r.beta, gamma: r.gamma } : null, gravity: a ? { x: a.x, y: a.y, z: a.z } : null, interval: e.interval }; });
+
+// Each test: apply → wait for the image to settle → compare getSettings and measured brightness.
+async function trial(name, constraint, expectEV) {
+  const before = settings(), m0 = meter().mean, out = { name, constraint, before: pick(before) };
+  try { await track.applyConstraints({ advanced: [constraint] }); out.applied = 'aceito'; } catch (e) { out.applied = 'recusado: ' + e.name + ' ' + e.message; }
+  out.settleMs = await settle(); const after = settings(), m1 = meter();
+  out.after = pick(after); out.settingChanged = JSON.stringify(out.before) !== JSON.stringify(out.after);
+  out.measuredEV = m0 > 0 && m1.mean > 0 ? +Math.log2(m1.mean / m0).toFixed(2) : null; out.clippedAfter = +m1.clipped.toFixed(3);
+  if (expectEV != null) out.expectedEV = expectEV;
+  out.effective = out.settingChanged && out.measuredEV != null && (expectEV == null ? Math.abs(out.measuredEV) > 0.15 : Math.sign(out.measuredEV) === Math.sign(expectEV) && Math.abs(out.measuredEV) > Math.abs(expectEV) * 0.4);
+  R.exposureTests.push(out); show(); return out;
+}
+const KEYS = ['exposureMode', 'exposureTime', 'exposureCompensation', 'iso', 'whiteBalanceMode', 'colorTemperature', 'focusMode', 'focusDistance', 'width', 'height', 'zoom', 'torch'];
+const pick = s => Object.fromEntries(KEYS.filter(k => s[k] !== undefined).map(k => [k, s[k]]));
+
+$('b-exp').onclick = async () => {
+  if (busy) return; busy = true; $('b-exp').disabled = true; R.exposureTests = []; $('shots').replaceChildren();
+  const c = track.getCapabilities?.() ?? {};
+  say('Aponte para uma cena com luz estável e segure firme…'); await sleep(1500);
+  try {
+    if (c.exposureCompensation) for (const ev of [-2, 2, 0]) {
+      const v = Math.max(c.exposureCompensation.min, Math.min(c.exposureCompensation.max, ev));
+      say(`exposureCompensation → ${v}`); await trial('exposureCompensation ' + v, { exposureCompensation: v }, ev === 0 ? null : v); await snap('EV ' + v);
+    } else R.notes.push('exposureCompensation não anunciado.');
+    if (c.exposureMode?.includes('manual') && c.exposureTime) {
+      const base = settings().exposureTime || (c.exposureTime.min + c.exposureTime.max) / 8;
+      for (const k of [0.25, 4]) { const t = Math.max(c.exposureTime.min, Math.min(c.exposureTime.max, base * k)); say(`exposureTime → ${t}`); await trial('exposureTime ×' + k, { exposureMode: 'manual', exposureTime: t }, Math.log2(k)); await snap('t ×' + k); }
+      await trial('exposureMode continuous', { exposureMode: 'continuous' }, null);
+    } else R.notes.push('exposureMode manual + exposureTime não anunciados.');
+    if (c.iso && c.iso.max > c.iso.min) { const s = settings().iso || c.iso.min; await trial('iso ×4', { iso: Math.min(c.iso.max, s * 4) }, 2); }
+    if (c.whiteBalanceMode) await trial('whiteBalanceMode manual', { whiteBalanceMode: c.whiteBalanceMode.includes('manual') ? 'manual' : c.whiteBalanceMode[0] }, null);
+    if (c.focusMode) await trial('focusMode ' + (c.focusMode.includes('manual') ? 'manual' : c.focusMode[0]), { focusMode: c.focusMode.includes('manual') ? 'manual' : c.focusMode[0], ...(c.focusDistance ? { focusDistance: c.focusDistance.max } : {}) }, null);
+    say('Testes de exposição concluídos. Compare as miniaturas: a diferença precisa ser real.');
+  } catch (e) { say('Erro: ' + e.message); R.notes.push('Erro no teste de exposição: ' + e); }
+  finally {
+    const adv = {}; if (c.exposureMode?.includes('continuous')) adv.exposureMode = 'continuous'; if (c.exposureCompensation) adv.exposureCompensation = 0;
+    await track.applyConstraints({ advanced: [adv] }).catch(() => {}); busy = false; $('b-exp').disabled = false; show();
+  }
+};
+async function snap(label) {
+  const v = $('video'), c = document.createElement('canvas'); c.width = 240; c.height = Math.round(240 * v.videoHeight / v.videoWidth); c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  const f = document.createElement('figure'); f.innerHTML = `<img alt="${label}" src="${c.toDataURL('image/jpeg', 0.8)}"><figcaption>${label}</figcaption>`; $('shots').append(f);
+}
+
+$('b-res').onclick = async () => {
+  if (busy) return; busy = true; R.resolutionTests = [];
+  for (const [w, h] of [[4032, 3024], [3840, 2160], [1920, 1440], [1920, 1080], [1280, 960]]) {
+    say(`Pedindo ${w}×${h}…`);
+    try { await startCamera({ facingMode: { ideal: 'environment' }, width: { ideal: w }, height: { ideal: h } }); R.resolutionTests.push({ requested: `${w}×${h}`, got: `${$('video').videoWidth}×${$('video').videoHeight}`, settings: pick(settings()) }); }
+    catch (e) { R.resolutionTests.push({ requested: `${w}×${h}`, error: String(e) }); }
+    show();
+  }
+  await startCamera(); busy = false; say('Resoluções testadas. A maior obtida define o detalhe máximo do panorama.'); show();
+};
+
+$('b-photo').onclick = async () => {
+  if (typeof ImageCapture !== 'function') { R.photoTest = 'ImageCapture indisponível: o app usará quadros do vídeo.'; show(); return; }
+  try {
+    const ic = new ImageCapture(track), t0 = performance.now(), blob = await ic.takePhoto(), ms = Math.round(performance.now() - t0);
+    const bmp = await createImageBitmap(blob);
+    const head = new Uint8Array(await blob.slice(0, 65536).arrayBuffer()); let exif = false; for (let i = 0; i < head.length - 4; i++) if (head[i] === 0x45 && head[i + 1] === 0x78 && head[i + 2] === 0x69 && head[i + 3] === 0x66) { exif = true; break; }
+    R.photoTest = { photo: `${bmp.width}×${bmp.height}`, frame: `${$('video').videoWidth}×${$('video').videoHeight}`, mime: blob.type, bytes: blob.size, ms, exifPresent: exif, settingsAfter: pick(settings()) };
+    say('takePhoto funcionou. Verifique se a exposição mudou durante a foto (o app prefere quadros quando a foto ignora os controles).');
+  } catch (e) { R.photoTest = { error: String(e) }; say('takePhoto falhou: ' + e.message); }
+  show();
+};
+
+const area = s => s.split('×').reduce((x, y) => x * y, 1);
+function summary() {
+  const c = R.camera?.capabilities ?? {}, t = R.exposureTests, eff = n => t.filter(x => x.name.startsWith(n));
+  const st = (list, adv) => !R.camera ? ['não verificado', 'mu'] : !adv ? ['indisponível', 'no'] : !list.length ? ['anunciado, não testado', 'mu'] : list.some(x => x.effective) ? ['efetivo ✓', 'ok'] : ['anunciado, sem efeito medido', 'no'];
+  const rows = [
+    ['HTTPS (contexto seguro)', R.secureContext ? ['sim', 'ok'] : ['NÃO — câmera bloqueada', 'no']],
+    ['Instalado como app', R.standalone ? ['sim', 'ok'] : ['não (aba do navegador)', 'mu']],
+    ['Câmera traseira', R.camera?.error ? ['erro', 'no'] : R.camera ? [R.camera.frame + ' · ' + R.camera.label, 'ok'] : ['não verificado', 'mu']],
+    ['Maior resolução de vídeo', R.resolutionTests.length ? [R.resolutionTests.filter(r => r.got).map(r => r.got).sort((a, b) => area(b) - area(a))[0] ?? 'erro', 'ok'] : ['não verificado', 'mu']],
+    ['Compensação de exposição', st(eff('exposureCompensation'), !!c.exposureCompensation)],
+    ['Tempo de exposição manual', st(eff('exposureTime'), !!(c.exposureMode?.includes?.('manual') && c.exposureTime))],
+    ['ISO', st(eff('iso'), !!c.iso)],
+    ['Balanço de branco', st(eff('whiteBalance'), !!c.whiteBalanceMode)],
+    ['Foco', st(eff('focusMode'), !!c.focusMode)],
+    ['ImageCapture.takePhoto', R.photoTest?.photo ? [R.photoTest.photo + (R.photoTest.exifPresent ? ' · com EXIF' : ' · sem EXIF'), 'ok'] : R.features.ImageCapture ? ['existe, não testado', 'mu'] : ['indisponível (usa quadro do vídeo)', 'no']],
+    ['Orientação (giroscópio)', R.sensors.orientationEvents ? [`${R.sensors.orientationEvents} eventos`, 'ok'] : ['sem eventos ainda', 'mu']],
+    ['Movimento (rotationRate)', R.sensors.motionEvents ? [`${R.sensors.motionEvents} eventos`, 'ok'] : ['sem eventos ainda', 'mu']],
+    ['Worker module + OffscreenCanvas', R.moduleWorker ? [R.moduleWorker, R.moduleWorker.includes('function') ? 'ok' : 'no'] : ['não verificado', 'mu']],
+    ['IndexedDB com Blob', R.indexedDBBlob ? [R.indexedDBBlob, R.indexedDBBlob === 'ok' ? 'ok' : 'no'] : ['não verificado', 'mu']],
+    ['CompressionStream (EXR ZIP)', R.features.CompressionStream ? ['sim', 'ok'] : ['não', 'no']],
+  ];
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  $('summary').innerHTML = rows.map(([k, [v, cls]]) => `<tr><td>${k}</td><td class="${cls}">${esc(v)}</td></tr>`).join('');
+}
+$('b-save').onclick = () => { const a = document.createElement('a'), u = URL.createObjectURL(new Blob([JSON.stringify(R, null, 2)], { type: 'application/json' })); a.href = u; a.download = 'lightfield-diagnostico.json'; a.click(); setTimeout(() => URL.revokeObjectURL(u), 2000); };
+$('b-copy').onclick = async () => { try { await navigator.clipboard.writeText(JSON.stringify(R, null, 2)); say('JSON copiado.'); } catch { say('Não foi possível copiar; use Salvar.'); } };
+addEventListener('pagehide', () => stream?.getTracks().forEach(t => t.stop()));
+show();
+</script></body></html>
