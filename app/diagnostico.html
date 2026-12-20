@@ -110,7 +110,8 @@ async function trial(name, constraint, expectEV) {
   out.after = pick(after); out.settingChanged = JSON.stringify(out.before) !== JSON.stringify(out.after);
   out.measuredEV = m0 > 0 && m1.mean > 0 ? +Math.log2(m1.mean / m0).toFixed(2) : null; out.clippedAfter = +m1.clipped.toFixed(3);
   if (expectEV != null) out.expectedEV = expectEV;
-  out.effective = out.settingChanged && out.measuredEV != null && (expectEV == null ? Math.abs(out.measuredEV) > 0.15 : Math.sign(out.measuredEV) === Math.sign(expectEV) && Math.abs(out.measuredEV) > Math.abs(expectEV) * 0.4);
+  // exposure controls must also change the measured brightness; WB/focus/mode only need getSettings to follow
+  out.effective = out.settingChanged && (expectEV == null || (out.measuredEV != null && Math.sign(out.measuredEV) === Math.sign(expectEV) && Math.abs(out.measuredEV) > Math.abs(expectEV) * 0.4));
   R.exposureTests.push(out); show(); return out;
 }
 const KEYS = ['exposureMode', 'exposureTime', 'exposureCompensation', 'iso', 'whiteBalanceMode', 'colorTemperature', 'focusMode', 'focusDistance', 'width', 'height', 'zoom', 'torch'];

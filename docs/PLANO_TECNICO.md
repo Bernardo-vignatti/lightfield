@@ -20,6 +20,19 @@ Fontes: caniuse.com (mdn-api_mediastreamtrack_getcapabilities, mdn-api_imagecapt
 
 **Consequência de projeto:** nenhuma decisão depende de suposições sobre o iOS. O app lê as capacidades em tempo de execução e **confere o efeito nos pixels** antes de chamar algo de HDR.
 
+## 1.1 Resultado do diagnóstico no aparelho (20/12/2026)
+
+iPhone com iOS 18.7 / Safari 27.2 (tela 402×874):
+
+- **Exposição:** `exposureCompensation`, `exposureMode`/`exposureTime` e `iso` **não são anunciados**. Bracketing real é impossível no Safari hoje.
+- **Resolução:** vídeo de 3024×4032 (também 2160×3840, 1440×1920, 1080×1920, 960×1280).
+- **`takePhoto`:** 3024×4032, JPEG com EXIF, ~1,2 s, ~9 MB.
+- **WB:** `manual` aceito (getSettings acompanha). Foco: só `focusDistance.min` anunciado, sem modo.
+- **Zoom:** 0,5× a 10× na câmera dupla (0,5× usa a ultra-angular).
+- **Sensores:** orientação e movimento a 60 Hz, `webkitCompassHeading` presente. IndexedDB com Blob ok, cota de ~41 GB.
+
+Sessão real (32 direções, quadros de vídeo): o FOV padrão (51°) estava errado; as imagens indicaram **49,1°** (corte de estabilização do vídeo). A autoexposição variou 5,4 EV entre as direções. Mudanças na v0.2.0: FOV estimado pelas sobreposições, `takePhoto` como padrão com EXIF para normalizar a exposição e para ler a focal, pixels estourados com peso quase nulo na costura e no ganho, e opção de lente 0,5×.
+
 ## 2. Testes físicos necessários no iPhone (só estes)
 
 Abra `https://<usuario>.github.io/lightfield/diagnostico.html` no Safari e rode os botões 1 a 4. Envie o JSON salvo.

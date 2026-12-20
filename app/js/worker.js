@@ -4,10 +4,11 @@ import { encodeEXR, encodeHDR } from './writers.js';
 
 let last = null;
 
-async function decode(blob) {
-  const bmp = await createImageBitmap(blob);
-  const c = new OffscreenCanvas(bmp.width, bmp.height), x = c.getContext('2d', { willReadFrequently: true });
-  x.drawImage(bmp, 0, 0); bmp.close?.();
+// maxW: optional size hint, the GPU scales while drawing (much cheaper than shrinking 12 MP in JS)
+async function decode(blob, maxW) {
+  const bmp = await createImageBitmap(blob), k = maxW && bmp.width > maxW ? maxW / bmp.width : 1;
+  const c = new OffscreenCanvas(Math.round(bmp.width * k), Math.round(bmp.height * k)), x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(bmp, 0, 0, c.width, c.height); bmp.close?.();
   const d = x.getImageData(0, 0, c.width, c.height);
   return { w: d.width, h: d.height, data: d.data };
 }

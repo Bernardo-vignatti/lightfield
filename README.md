@@ -33,6 +33,8 @@ O projeto segue uma regra: **nunca fingir HDR**. A exposição de cada foto é m
 | 📸 **Bracketing real** | Usa obturador (`exposureTime`) ou compensação (`exposureCompensation`) quando o navegador expõe, espera a exposição estabilizar e registra a EV pedida, a informada e a **medida**. |
 | 🧮 **Fusão HDR linear** | Alinhamento MTB entre exposições, pesos por confiança, rejeição de fantasmas e EV verificada nos pixels. |
 | 🌐 **Costura esférica** | Projeção equiretangular 2:1, correção da deriva do giroscópio por correlação de imagem, compensação de exposição entre direções e preenchimento de lacunas. |
+| 🔭 **Autocalibração** | O campo de visão real é estimado pelas próprias sobreposições (ou lido do EXIF da foto). Não depende de calibração manual. |
+| 🌗 **Exposição por EXIF** | Com `takePhoto`, cada foto traz tempo de exposição e ISO reais. As direções são normalizadas por física, não por estimativa, e pixels estourados dão lugar a quadros vizinhos mais escuros. |
 | 💾 **Exportação** | **OpenEXR** (half float, compressão ZIP) e **Radiance .hdr** lineares, prévia JPEG com tone mapping e ZIP da sessão com os originais e os metadados. |
 | 📴 **Offline e privado** | PWA instalável, IndexedDB, service worker. Nenhuma foto, localização ou metadado sai do aparelho. |
 | 🧪 **Modo demonstração** | Fluxo completo com um panorama de exemplo, sinalizado como **simulado** em todas as telas. |
@@ -47,6 +49,22 @@ O projeto segue uma regra: **nunca fingir HDR**. A exposição de cada foto é m
 </tr>
 <tr align="center"><td>Captura guiada</td><td>Cobertura medida</td><td>Resultado 360°</td><td>Configurações</td></tr>
 </table>
+
+## Testado no iPhone
+
+Diagnóstico real em 20/12/2026 (iPhone com iOS 18.7, Safari 27.2), mais uma sessão completa de 32 direções:
+
+| Recurso | Resultado no aparelho |
+|---|---|
+| Câmera traseira | 3024 × 4032 (12 MP) no vídeo e na foto |
+| `takePhoto` | ✅ funciona, com EXIF (tempo de exposição, ISO, focal) |
+| Giroscópio / movimento | ✅ 60 Hz, com permissão |
+| Balanço de branco travado | ✅ `whiteBalanceMode: manual` |
+| Zoom 0,5× (ultra-angular) | ✅ anunciado (0,5× a 10×) |
+| Controle de exposição (`exposureTime`, `exposureCompensation`, `iso`) | ❌ **não exposto pelo Safari** |
+| Processamento 4K no próprio iPhone | ✅ 4,7 s (Web Worker) |
+
+**Conclusão:** hoje o Safari não permite bracketing real. O LightField detecta isso e entrega um panorama **LDR**, rotulado como LDR. A faixa além de um único quadro vem só da autoexposição variar entre direções, medida e normalizada pelo EXIF. HDR verdadeiro continua disponível pela fusão de panoramas 360° externos, e o bracketing passa a funcionar automaticamente se o WebKit expuser os controles.
 
 ## Como funciona
 
@@ -95,7 +113,7 @@ Requer só o **Node.js 20+**. Não há dependências npm.
 
 ```powershell
 npm.cmd run dev          # http://localhost:5173
-npm.cmd test             # 14 testes: geometria, fusão, costura, EXR/HDR, ZIP, pipeline completo
+npm.cmd test             # 16 testes: geometria, fusão, costura, FOV, EXR/HDR, ZIP, pipeline completo
 npm.cmd run build        # confere o cache offline e gera dist/
 npm.cmd run screenshots  # regenera as imagens deste README (Edge headless)
 ```
@@ -134,11 +152,14 @@ docs/                   plano técnico e imagens
 | Fusão −2/0/+2 EV | erro máximo de 0,12 stop na faixa coberta |
 | Deriva do giroscópio (até 4°, imagens reais) | resíduo médio de 0,09° |
 | Câmera que ignora o pedido de exposição | classificada como **LDR** |
+| FOV errado na sessão (43° vs. 50° reais) | estimado 49,98° pelas imagens |
+| Autoexposição ±1,5 EV entre direções + EXIF | erro médio de 0,019 stop |
+| Sessão real no iPhone (32 direções) | FOV estimado por 27 pares; deriva de até 3,9° corrigida |
 | EXR/HDR no Blender 5.3.1 | float linear, sol de 5000× preservado, sem NaN/Inf |
 
 ## Limitações conhecidas
 
-- **Controle de exposição no Safari iOS ainda não verificado em aparelho.** As fontes públicas divergem. O app detecta o suporte em tempo de execução e, se não houver controle, captura LDR e diz isso.
+- **O Safari do iPhone não expõe controle de exposição** (verificado em aparelho). Sem bracketing, o resultado é LDR: sol e lâmpadas fortes ficam cortados. O código de bracketing já está pronto para quando o WebKit liberar.
 - Sem RAW: o navegador entrega quadros de 8 bits já processados. A linearização assume a curva sRGB.
 - Pitch e roll vêm da gravidade e não são refinados. Só o yaw (a deriva) é corrigido pela imagem.
 - Parallax só desaparece girando em torno do centro óptico. Um tripé panorâmico é o ideal.
@@ -148,7 +169,8 @@ docs/                   plano técnico e imagens
 
 - [x] Captura guiada, bracketing real, fusão, costura, EXR/HDR, PWA offline
 - [x] Validação no Blender e testes automáticos
-- [ ] Diagnóstico em iPhone físico e ajuste dos padrões por modelo
+- [x] Diagnóstico em iPhone físico; FOV automático, EXIF e ultra-angular
+- [ ] Remoção de parallax de objetos próximos (costura com otimização de seam)
 - [ ] Calibração da curva de resposta (Debevec) quando o obturador for controlável
 - [ ] Remoção do operador no nadir
 

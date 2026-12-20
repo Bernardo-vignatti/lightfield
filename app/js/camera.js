@@ -1,6 +1,13 @@
 // Rear camera via getUserMedia + real exposure bracketing when the browser exposes the controls.
 // Nothing here simulates exposure: if a control is absent, the bracket is reported as unavailable.
 import { LIN } from './hdr.js';
+import { readExif } from './exif.js';
+
+const EXIF_KEYS = ['ExposureTime', 'FNumber', 'ISO', 'ExposureBiasValue', 'FocalLength', 'FocalLengthIn35mmFilm', 'LensModel', 'Model', 'DateTimeOriginal'];
+async function exifOf(blob) {
+  const e = readExif(await blob.slice(0, 256 * 1024).arrayBuffer());
+  return e ? Object.fromEntries(EXIF_KEYS.filter(k => e[k] != null).map(k => [k, e[k]])) : null;
+}
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const RES = { max43: { width: { ideal: 4032 }, height: { ideal: 3024 } }, uhd: { width: { ideal: 3840 }, height: { ideal: 2160 } }, hd: { width: { ideal: 1920 }, height: { ideal: 1080 } } };
@@ -13,7 +20,7 @@ export class Camera {
     return all.filter(d => d.kind === 'videoinput').map(d => ({ id: d.deviceId, label: d.label || 'Câmera' }));
   }
 
-  async start({ deviceId = '', resolution = 'max43' } = {}) {
+  async start({ deviceId = '', resolution = 'max43', zoom = 1 } = {}) {
     if (!isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error('Câmera indisponível: abra o app por HTTPS.');
     this.stop();
     const video = { ...RES[resolution], ...(deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' } }) };
@@ -23,6 +30,11 @@ export class Camera {
     await this.video.play();
     for (let i = 0; i < 40 && !this.video.videoWidth; i++) await sleep(50);
     this.caps = this.track.getCapabilities?.() ?? {};
+    if (this.caps.zoom && zoom !== 1) {
+      const z = Math.max(this.caps.zoom.min, Math.min(this.caps.zoom.max, zoom));
+      await this.track.applyConstraints({ advanced: [{ zoom: z }] }).catch(() => {});
+      await this.settle({ maxMs: 1500 });
+    }
     this.imageCapture = typeof ImageCapture === 'function' ? new ImageCapture(this.track) : null;
     return this.describe();
   }
@@ -105,13 +117,24 @@ export class Camera {
     if (method === 'photo' && this.imageCapture?.takePhoto) {
       const blob = await this.imageCapture.takePhoto();
       const bmp = await createImageBitmap(blob); const w = bmp.width, h = bmp.height; bmp.close?.();
-      return { blob, method: 'ImageCapture.takePhoto', w, h };
+      return { blob, method: 'ImageCapture.takePhoto', w, h, exif: await exifOf(blob) };
     }
     const v = this.video, c = this._full ??= document.createElement('canvas');
     c.width = v.videoWidth; c.height = v.videoHeight;
     c.getContext('2d').drawImage(v, 0, 0);
     const blob = await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error('Falha ao codificar o quadro')), 'image/jpeg', 0.95));
     return { blob, method: 'frame de vídeo → JPEG 95%', w: c.width, h: c.height };
+  }
+
+  // Field of view from a test photo's EXIF (35 mm-equivalent focal length refers to the 43.27 mm diagonal).
+  async probeFov() {
+    if (!this.imageCapture?.takePhoto) return null;
+    try {
+      const { w, h, exif } = await this.grab('photo'), f = exif?.FocalLengthIn35mmFilm;
+      if (!(f > 0)) return null;
+      const diag = Math.hypot(w, h), fov = side => 2 * Math.atan(43.27 * side / diag / 2 / f) * 180 / Math.PI;
+      return { hfov: +fov(w).toFixed(2), vfov: +fov(h).toFixed(2), f35: f, model: exif.Model ?? null, lens: exif.LensModel ?? null };
+    } catch { return null; }
   }
 
   // Real bracket. evs: requested offsets. Returns frames with requested, effective (reported) and measured exposure.

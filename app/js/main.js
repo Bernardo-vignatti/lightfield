@@ -8,14 +8,15 @@ import * as store from './store.js';
 import { writeZip, readZip } from './zip.js';
 import { readExif, exposureLog2 } from './exif.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 const $ = id => document.getElementById(id);
 const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const fmtEV = v => v == null ? 'N/D' : (v < 0 ? '−' : v > 0 ? '+' : '') + Math.abs(+v.toFixed(2)) + ' EV';
 const seq = (n, step) => Array.from({ length: n }, (_, i) => +((i - (n - 1) / 2) * step).toFixed(2));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-const DEFAULTS = { n: 3, step: 2, overlap: 0.25, tol: 3, hold: 700, still: 6, method: 'frame', res: 'max43', device: '', longFov: 65 };
+// method 'photo' = ImageCapture.takePhoto (EXIF with real exposure); falls back to video frames when absent.
+const DEFAULTS = { n: 3, step: 2, overlap: 0.25, tol: 3, hold: 700, still: 6, method: 'photo', res: 'max43', device: '', zoom: 1, longFov: 70 };
 const loadDefaults = () => ({ ...DEFAULTS, ...JSON.parse(localStorage.getItem('lf-defaults') || '{}') });
 
 const S = {
@@ -49,7 +50,7 @@ function newSession(mode) {
     id: crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2),
     name: (mode === 'demo' ? 'Demonstração' : 'Captura') + ' · ' + now.toLocaleDateString('pt-BR') + ' ' + now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }),
     mode, app: 'LightField ' + VERSION, createdAt: now.toISOString(), updatedAt: Date.now(),
-    settings: { n: mode === 'demo' ? 1 : d.n, step: d.step, overlap: d.overlap, tol: d.tol, hold: d.hold, still: d.still, method: d.method, res: d.res, device: d.device },
+    settings: { n: mode === 'demo' ? 1 : d.n, step: d.step, overlap: d.overlap, tol: d.tol, hold: d.hold, still: d.still, method: d.method, res: d.res, device: d.device, zoom: d.zoom },
     camera: { ...roundFov(fov), k1: 0, source: mode === 'demo' ? 'demonstração' : 'estimativa (calibre para precisão)', frameW: null, frameH: null },
     plan: { overlap: d.overlap, points: planPoints(fov.hfov, fov.vfov, d.overlap) },
     device: null, captures: {}, skipped: [], log: [],
@@ -148,14 +149,18 @@ async function startLive() {
   try {
     const sensorP = sensors.request(); // same gesture as getUserMedia (iOS)
     let info = null;
-    if (s.mode === 'real') info = await S.camera.start({ deviceId: s.settings.device, resolution: s.settings.res });
+    if (s.mode === 'real') info = await S.camera.start({ deviceId: s.settings.device, resolution: s.settings.res, zoom: s.settings.zoom ?? 1 });
     const hasSensors = await sensorP;
     if (s.mode === 'real') {
       s.device = { ...info, sensors: { orientation: hasSensors, permission: sensors.permission }, userAgent: navigator.userAgent };
       const vw = info.width, vh = info.height;
       $('viewfinder').style.aspectRatio = `${vw} / ${vh}`;
-      if (!captured() && !s.camera.calibrated && (s.camera.frameW !== vw || s.camera.frameH !== vh)) {
-        Object.assign(s.camera, roundFov(fovFromLongSide(loadDefaults().longFov, vw, vh)), { frameW: vw, frameH: vh });
+      if (!captured() && !s.camera.calibrated) {
+        // real focal length from a test photo's EXIF when possible; otherwise a typical value (refined later from the images)
+        $('start-note').textContent = 'Lendo a distância focal da câmera…';
+        const probe = s.settings.method === 'photo' ? await S.camera.probeFov() : null;
+        const zoom = s.settings.zoom ?? 1, long = 2 * Math.atan(Math.tan(loadDefaults().longFov * D2R / 2) / zoom) * R2D;
+        Object.assign(s.camera, probe ? { hfov: probe.hfov, vfov: probe.vfov, source: `EXIF: ${probe.f35} mm equivalente${probe.lens ? ' · ' + probe.lens : ''}` } : { ...roundFov(fovFromLongSide(long, vw, vh)), source: 'estimativa (refinada pelas imagens ao processar)' }, { frameW: vw, frameH: vh });
         replan(); renderSessionBar();
       }
       s.camera.frameW = vw; s.camera.frameH = vh;
@@ -432,7 +437,7 @@ async function getRunner() {
   };
   // Fallback: same pipeline on the main thread (UI pauses between directions).
   const [{ processSession, processEquirectSet }, { encodeEXR, encodeHDR }] = await Promise.all([import('./pipeline.js'), import('./writers.js')]);
-  const decode = async blob => { const bmp = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bmp, 0, 0); const d = x.getImageData(0, 0, c.width, c.height); return { w: d.width, h: d.height, data: d.data }; };
+  const decode = async (blob, maxW) => { const bmp = await createImageBitmap(blob), k = maxW && bmp.width > maxW ? maxW / bmp.width : 1, c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k); const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bmp, 0, 0, c.width, c.height); const d = x.getImageData(0, 0, c.width, c.height); return { w: d.width, h: d.height, data: d.data }; };
   let last = null;
   return {
     run: async (msg, onProgress) => {
@@ -620,11 +625,12 @@ async function renderSettings() {
   const devs = await Camera.listDevices();
   $('cfg-device').innerHTML = '<option value="">Traseira (padrão)</option>' + devs.map(d => `<option value="${esc(d.id)}">${esc(d.label)}</option>`).join('');
   $('cfg-device').value = cfg.device || '';
-  $('cfg-res').value = cfg.res; $('cfg-method').value = cfg.method; $('cfg-n').value = cfg.n; $('cfg-step').value = cfg.step;
+  $('cfg-res').value = cfg.res; $('cfg-method').value = cfg.method; $('cfg-zoom').value = cfg.zoom ?? 1;
+  const zc = S.camera.caps?.zoom; $('cfg-zoom').querySelector('[value="0.5"]').disabled = !!S.camera.track && !(zc && zc.min <= 0.5); $('cfg-n').value = cfg.n; $('cfg-step').value = cfg.step;
   $('cfg-overlap').value = cfg.overlap; $('cfg-tol').value = cfg.tol; $('cfg-hold').value = cfg.hold; $('cfg-still').value = cfg.still;
   $('cfg-hfov').value = s?.camera.hfov ?? ''; $('cfg-vfov').value = s?.camera.vfov ?? ''; $('cfg-k1').value = s?.camera.k1 ?? 0;
   for (const id of ['cfg-hfov', 'cfg-vfov', 'cfg-k1', 'calibrate']) $(id).disabled = !s;
-  $('cfg-method').querySelector('[value=photo]').disabled = !(S.camera.imageCapture?.takePhoto);
+  $('cfg-method').querySelector('[value=photo]').disabled = !!S.camera.track && !S.camera.imageCapture?.takePhoto;
   $('settings-note').textContent = !s ? 'Sem sessão aberta: as escolhas viram o padrão das próximas sessões.' : s.mode === 'demo' ? 'Demonstração: sempre 1 exposição simulada.' : `FOV atual: ${s.camera.source}.`;
   updateSeq();
 }
@@ -640,11 +646,11 @@ function updateSeq() {
   else $('cfg-plan').textContent = 'Calculado a partir do campo de visão da sessão.';
 }
 async function applySettings() {
-  const cfg = { n: +$('cfg-n').value, step: +$('cfg-step').value, overlap: +$('cfg-overlap').value, tol: +$('cfg-tol').value, hold: +$('cfg-hold').value, still: +$('cfg-still').value, method: $('cfg-method').value, res: $('cfg-res').value, device: $('cfg-device').value };
+  const cfg = { n: +$('cfg-n').value, step: +$('cfg-step').value, overlap: +$('cfg-overlap').value, tol: +$('cfg-tol').value, hold: +$('cfg-hold').value, still: +$('cfg-still').value, method: $('cfg-method').value, res: $('cfg-res').value, device: $('cfg-device').value, zoom: +$('cfg-zoom').value };
   localStorage.setItem('lf-defaults', JSON.stringify({ ...loadDefaults(), ...cfg }));
   const s = S.session;
   if (s) {
-    const camChanged = cfg.device !== s.settings.device || cfg.res !== s.settings.res;
+    const camChanged = cfg.device !== s.settings.device || cfg.res !== s.settings.res || cfg.zoom !== s.settings.zoom;
     Object.assign(s.settings, cfg, s.mode === 'demo' ? { n: 1 } : {});
     const h = +$('cfg-hfov').value, v = +$('cfg-vfov').value, k1 = +$('cfg-k1').value;
     if (h >= 20 && h <= 140 && v >= 20 && v <= 140 && (h !== s.camera.hfov || v !== s.camera.vfov)) { Object.assign(s.camera, { hfov: h, vfov: v, calibrated: true, source: 'informado manualmente' }); }

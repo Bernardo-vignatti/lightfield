@@ -1,6 +1,6 @@
 {
   "name": "lightfield",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "LightField — captura HDRI 360° em PWA para iPhone/Safari, exportação EXR/HDR para Blender",
   "type": "module",

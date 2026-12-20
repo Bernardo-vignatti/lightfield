@@ -1,5 +1,5 @@
 // Pure spherical stitching into an equirectangular accumulator. No DOM.
-import { unproject, rotateBasisYaw } from './geometry.js';
+import { unproject, project, rotateBasisYaw, camFromFov, wrap180, R2D, D2R } from './geometry.js';
 import { luminance } from './hdr.js';
 
 export function createPano(W) {
@@ -16,6 +16,16 @@ function bilinear(src, x, y, out) {
   const i00 = (y0 * w + x0) * 3, i10 = i00 + 3, i01 = i00 + w * 3, i11 = i01 + 3;
   for (let c = 0; c < 3; c++)
     out[c] = (d[i00 + c] * (1 - fx) + d[i10 + c] * fx) * (1 - fy) + (d[i01 + c] * (1 - fx) + d[i11 + c] * fx) * fy;
+}
+
+// Exposure confidence of an LDR pixel (src.clip = linear value of the clip level, 0 for merged HDR).
+// Blown-out or black pixels nearly drop out, so an overlapping frame that auto-exposed differently
+// supplies that area instead: real measured data, not synthesis.
+function confidence(clip, m) {
+  if (!clip) return 1;
+  if (m >= clip) return 0.002;
+  if (m > 0.75 * clip) return 0.002 + (clip - m) / (0.25 * clip);
+  return m < 0.003 * clip ? 0.3 : 1;
 }
 
 // Reproject an HDR frame into the pano. Feather weight peaks at the frame centre;
@@ -36,8 +46,8 @@ export function splat(pano, src, b, cam, gain = 1, sharp = 4) {
       if (k1) { const s = 1 + k1 * (x * x + y * y); x *= s; y *= s; }
       const ax = Math.abs(x), ay = Math.abs(y);
       if (ax >= 1 || ay >= 1) continue;
-      const wt = ((1 - ax) * (1 - ay)) ** sharp;
       bilinear(src, (x + 1) / 2 * src.w - 0.5, (1 - y) / 2 * src.h - 0.5, px);
+      const wt = ((1 - ax) * (1 - ay)) ** sharp * confidence(src.clip, Math.max(px[0], px[1], px[2]));
       const p = j * W + i;
       acc[p * 3] += wt * gain * px[0]; acc[p * 3 + 1] += wt * gain * px[1]; acc[p * 3 + 2] += wt * gain * px[2];
       wsum[p] += wt;
@@ -69,6 +79,7 @@ export function refinePose(guide, src, b, cam, { yawRange = 6, minOverlap = 150 
   for (let gy = 0; gy < GY; gy++) for (let gx = 0; gx < GX; gx++) {
     const x = (gx + 0.5) / GX * 2 - 1, y = 1 - (gy + 0.5) / GY * 2;
     bilinear(src, (x + 1) / 2 * src.w - 0.5, (1 - y) / 2 * src.h - 0.5, px); // same pixel convention as splat
+    if (src.clip && confidence(src.clip, Math.max(px[0], px[1], px[2])) < 1) continue; // clipped/black: would bias gain
     const l = luminance(px[0], px[1], px[2]);
     if (l > 1e-5) samples.push({ dir: unproject(b, cam, x, y), l: Math.log(l) });
   }
@@ -96,6 +107,70 @@ export function refinePose(guide, src, b, cam, { yawRange = 6, minOverlap = 150 
   const ok = best.ncc > 0.5 && best.ncc > base.ncc + 0.003 && Math.abs(best.deg) <= yawRange;
   const final = ok ? best : base;
   return { basis: ok ? rotateBasisYaw(b, best.deg) : b, gain: final.gain, corrected: ok, yawDeg: ok ? +best.deg.toFixed(2) : 0, overlap: final.n, ncc: +final.ncc.toFixed(3), nccSensor: +base.ncc.toFixed(3) };
+}
+
+const yawOf = b => Math.atan2(b.f[0], b.f[1]) * R2D;
+
+// Yaw offset that best registers frame B onto frame A (both small HDR images) for a given camera model.
+function pairYaw({ a, b, A, B }, cam) {
+  const px = [0, 0, 0], samples = [];
+  for (let gy = 0; gy < 24; gy++) for (let gx = 0; gx < 32; gx++) {
+    const x = (gx + 0.5) / 32 * 2 - 1, y = 1 - (gy + 0.5) / 24 * 2;
+    bilinear(b, (x + 1) / 2 * b.w - 0.5, (1 - y) / 2 * b.h - 0.5, px);
+    if (b.clip && confidence(b.clip, Math.max(px[0], px[1], px[2])) < 1) continue;
+    const l = luminance(px[0], px[1], px[2]); if (l > 1e-5) samples.push({ d: unproject(B, cam, x, y), l: Math.log(l) });
+  }
+  const score = deg => {
+    const t = -deg * D2R, c = Math.cos(t), s = Math.sin(t), u = [], v = [];
+    for (const p of samples) {
+      const q = project(A, cam, [c * p.d[0] - s * p.d[1], s * p.d[0] + c * p.d[1], p.d[2]]);
+      if (!q || Math.abs(q[0]) > 0.98 || Math.abs(q[1]) > 0.98) continue;
+      bilinear(a, (q[0] + 1) / 2 * a.w - 0.5, (1 - q[1]) / 2 * a.h - 0.5, px);
+      const l = luminance(px[0], px[1], px[2]); if (l <= 1e-5) continue;
+      if (a.clip && confidence(a.clip, Math.max(px[0], px[1], px[2])) < 1) continue;
+      u.push(p.l); v.push(Math.log(l));
+    }
+    const n = u.length; if (n < 60) return { ncc: -1, deg };
+    const mu = u.reduce((x, y) => x + y) / n, mv = v.reduce((x, y) => x + y) / n;
+    let suv = 0, suu = 0, svv = 0;
+    for (let i = 0; i < n; i++) { const du = u[i] - mu, dv = v[i] - mv; suv += du * dv; suu += du * du; svv += dv * dv; }
+    return { ncc: suv / Math.sqrt(suu * svv + 1e-12), deg };
+  };
+  let best = score(0);
+  for (const [step, span] of [[0.5, 10], [0.1, 0.5], [0.03, 0.1]]) {
+    const c0 = best.deg;
+    for (let k = -span; k <= span + 1e-9; k += step) { const r = score(c0 + k); if (r.ncc > best.ncc) best = r; }
+  }
+  return best;
+}
+
+// Horizontal field of view from the images themselves. Short-term gyroscope rotation between
+// neighbouring shots is accurate, so with the right FOV each overlapping horizontal pair lines up with
+// no extra yaw; a wrong FOV appears as a same-signed yaw offset on every pair. Bisection on the median
+// offset. Returns null when the scene gives too few reliable pairs (e.g. bare walls).
+export function estimateFov(items, hfov0, vfov0, { lo = 0.75, hi = 1.45 } = {}) {
+  const ratio = Math.tan(vfov0 * D2R / 2) / Math.tan(hfov0 * D2R / 2), pairs = [];
+  for (const P of items) for (const Q of items) {
+    if (P === Q) continue;
+    const pa = Math.asin(P.basis.f[2]) * R2D, pb = Math.asin(Q.basis.f[2]) * R2D, dy = wrap180(yawOf(Q.basis) - yawOf(P.basis));
+    if (Math.abs(pa) <= 60 && Math.abs(pa - pb) <= 8 && dy > 0 && dy < hfov0 * 0.9) pairs.push({ a: P.img, b: Q.img, A: P.basis, B: Q.basis });
+  }
+  const offset = h => {
+    const cam = camFromFov(h, 2 * Math.atan(ratio * Math.tan(h * D2R / 2)) * R2D);
+    const ds = pairs.map(p => pairYaw(p, cam)).filter(r => r.ncc > 0.6).map(r => r.deg).sort((x, y) => x - y);
+    return ds.length >= 4 ? { med: ds[ds.length >> 1], n: ds.length } : null;
+  };
+  if (pairs.length < 4) return null;
+  let a = hfov0 * lo, b = hfov0 * hi, fa = offset(a), fb = offset(b);
+  if (!fa || !fb || Math.sign(fa.med) === Math.sign(fb.med)) return null;
+  let mid = null, fm = null;
+  for (let it = 0; it < 12; it++) {
+    mid = (a + b) / 2; fm = offset(mid);
+    if (!fm) return null;
+    if (Math.sign(fm.med) === Math.sign(fa.med)) { a = mid; fa = fm; } else { b = mid; fb = fm; }
+  }
+  const hfov = (a + b) / 2;
+  return { hfov: +hfov.toFixed(2), vfov: +(2 * Math.atan(ratio * Math.tan(hfov * D2R / 2)) * R2D).toFixed(2), pairs: fm.n, residualDeg: +fm.med.toFixed(3) };
 }
 
 // Normalize the accumulator; fill empty pixels by push-pull interpolation. Returns missing solid-angle fraction.

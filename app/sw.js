@@ -1,5 +1,5 @@
 // Offline after the first visit: precache the whole app shell (tests check this list matches app/).
-const VERSION = 'lightfield-v0.1.0';
+const VERSION = 'lightfield-v0.2.0';
 const FILES = [
   './', 'index.html', 'diagnostico.html', 'manifest.webmanifest', 'css/app.css',
   'js/main.js', 'js/camera.js', 'js/sensors.js', 'js/geometry.js', 'js/hdr.js', 'js/stitch.js', 'js/pipeline.js',

@@ -2,7 +2,7 @@
 // decode(blob) → { w, h, data: RGBA } is injected so the same code works in both places.
 import { camFromFov } from './geometry.js';
 import { alignMTB, measureEV, mergeHDR, linearize, downscaleHDR, dynamicRange, LIN } from './hdr.js';
-import { createPano, splat, refinePose, finalize, shrinkPano } from './stitch.js';
+import { createPano, splat, refinePose, finalize, shrinkPano, estimateFov } from './stitch.js';
 
 const MIN_SPREAD = 1; // EV: a bracket must show at least this much measured spread to count as HDR
 
@@ -32,32 +32,76 @@ export function mergeDirection(imgs, meta, control) {
   return { hdr: merged, ref, info, valid: true, spread, stats: merged.stats };
 }
 
+// Box-shrink an RGBA image so its width is ≤ maxW (for decoders that ignore the size hint).
+function shrinkRGBA(img, maxW) {
+  const f = Math.ceil(img.w / maxW); if (f <= 1) return img;
+  const w = Math.floor(img.w / f), h = Math.floor(img.h / f), data = new Uint8ClampedArray(w * h * 4), k = 1 / (f * f);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let c = 0; c < 4; c++) {
+    let s = 0; for (let j = 0; j < f; j++) for (let i = 0; i < f; i++) s += img.data[((y * f + j) * img.w + x * f + i) * 4 + c];
+    data[(y * w + x) * 4 + c] = s * k;
+  }
+  return { w, h, data };
+}
+const CLIP = LIN[250]; // linear value of an 8-bit pixel at the clip level
+// Exposure of a frame from its EXIF (t·ISO/N²), null when the camera did not report it.
+const exifExposure = f => f?.exif?.ExposureTime > 0 && f.exif.ISO > 0 ? f.exif.ExposureTime * f.exif.ISO / ((f.exif.FNumber || 1) ** 2) : null;
+
 export async function processSession({ session, blobs, W, decode, onProgress = () => {} }) {
-  const cam = camFromFov(session.camera.hfov, session.camera.vfov, session.camera.k1 || 0);
-  const pano = createPano(W), guide = createPano(512);
   const caps = session.plan.points.map(p => session.captures[p.id]).filter(Boolean);
   if (!caps.length) throw new Error('Nenhuma direção capturada.');
   const report = { directions: [], width: W, height: W / 2, mode: session.mode };
   const control = session.device?.exposure?.kind ?? 'none';
+  let hfov = session.camera.hfov, vfov = session.camera.vfov;
+
+  // Phase 1 — small copies of every direction: FOV estimation, pose and gain.
+  const items = [];
   for (let i = 0; i < caps.length; i++) {
-    const c = caps[i];
-    onProgress({ step: `Direção ${i + 1}/${caps.length}: fusão`, value: i / caps.length });
+    onProgress({ step: `Análise ${i + 1}/${caps.length}`, value: 0.3 * i / caps.length });
+    const imgs = [];
+    for (const f of caps[i].frames) imgs.push(shrinkRGBA(await decode(blobs[f.key], 320), 320));
+    const m = mergeDirection(imgs, caps[i].frames, control);
+    const img = downscaleHDR(m.hdr, Math.floor(m.hdr.w / 160)); img.clip = m.valid ? 0 : CLIP;
+    items.push({ img, basis: caps[i].basis, ref: m.ref });
+  }
+  const fov = { initial: { hfov, vfov }, source: session.camera.source };
+  if (session.mode === 'real' && !session.camera.calibrated) {
+    onProgress({ step: 'Estimando o campo de visão pelas imagens', value: 0.32 });
+    const est = estimateFov(items, hfov, vfov);
+    if (est) { hfov = est.hfov; vfov = est.vfov; Object.assign(fov, { estimated: est, source: `estimado pelas sobreposições (${est.pairs} pares)` }); }
+    else fov.note = 'Poucas sobreposições com textura: mantido o FOV da sessão. Calibre em Configurações.';
+  }
+  report.fov = { ...fov, used: { hfov, vfov } };
+  const cam = camFromFov(hfov, vfov, session.camera.k1 || 0);
+
+  // Exposure between directions: EXIF when every reference frame has it (physical), else overlap ratio.
+  const E = caps.map((c, i) => exifExposure(c.frames[items[i].ref]));
+  const useExif = E.every(e => e != null);
+  report.exposureNormalization = useExif ? 'EXIF (tempo × ISO / N²)' : 'razão medida nas sobreposições';
+  const guide = createPano(512);
+  const poses = items.map((it, i) => {
+    const r = i === 0 ? { basis: it.basis, gain: 1, corrected: false, overlap: 0 } : refinePose(guide, it.img, it.basis, cam);
+    const gain = useExif ? E[0] / E[i] : r.gain;
+    splat(guide, it.img, r.basis, cam, gain);
+    return { ...r, overlapGain: r.gain, gain };
+  });
+
+  // Phase 2 — full resolution with the final geometry.
+  const pano = createPano(W);
+  for (let i = 0; i < caps.length; i++) {
+    const c = caps[i], r = poses[i];
+    onProgress({ step: `Direção ${i + 1}/${caps.length}: fusão e projeção`, value: 0.35 + 0.6 * i / caps.length });
     const imgs = [];
     for (const f of c.frames) imgs.push(await decode(blobs[f.key]));
     const m = mergeDirection(imgs, c.frames, control);
     imgs.length = 0;
-    // prefilter to the pano's angular resolution (avoids aliasing), and a tiny copy for pose refinement
-    const fine = downscaleHDR(m.hdr, Math.floor(m.hdr.w / Math.max(16, Math.ceil(session.camera.hfov / 360 * W * 1.5))));
-    const small = downscaleHDR(fine, Math.floor(fine.w / Math.max(16, Math.ceil(session.camera.hfov / 360 * 512 * 1.5))));
-    onProgress({ step: `Direção ${i + 1}/${caps.length}: alinhamento`, value: (i + 0.5) / caps.length });
-    const r = i === 0 ? { basis: c.basis, gain: 1, corrected: false, overlap: 0 } : refinePose(guide, small, c.basis, cam);
-    splat(guide, small, r.basis, cam, r.gain);
+    // prefilter to the pano's angular resolution (avoids aliasing)
+    const fine = downscaleHDR(m.hdr, Math.floor(m.hdr.w / Math.max(16, Math.ceil(hfov / 360 * W * 1.5)))); fine.clip = m.valid ? 0 : CLIP;
     splat(pano, fine, r.basis, cam, r.gain);
     report.directions.push({
       point: c.label, bracketValid: m.valid, spreadEV: +m.spread.toFixed(2), reason: m.reason ?? null, frames: m.info,
       ghostRejected: m.stats ? +m.stats.ghostRejected.toFixed(4) : null, unresolved: m.stats ? +m.stats.unresolved.toFixed(4) : null,
       yawCorrectionDeg: r.yawDeg ?? 0, poseCorrected: !!r.corrected, matchNCC: r.ncc ?? null, overlapSamples: r.overlap,
-      gain: +r.gain.toFixed(3), shakeDegPerSec: c.shakeDegPerSec ?? null, movedDeg: c.movedDeg ?? null,
+      gain: +r.gain.toFixed(3), overlapGain: +r.overlapGain.toFixed(3), exifExposure: E[i], shakeDegPerSec: c.shakeDegPerSec ?? null, movedDeg: c.movedDeg ?? null,
     });
     await new Promise(res => setTimeout(res, 0));
   }
@@ -76,6 +120,8 @@ function summarize(dirs, session, out) {
     missingFraction: +out.missing.toFixed(4), maxYawCorrectionDeg: Math.max(0, ...yaw),
     gainRangeEV: +Math.log2(Math.max(...dirs.map(d => d.gain)) / Math.min(...dirs.map(d => d.gain))).toFixed(2),
     dynamicRange: dynamicRange(out),
+    // without bracketing, range beyond one frame can only come from auto-exposure differing between directions
+    note: valid ? null : 'Sem bracketing: a faixa além de um quadro vem só da autoexposição variar entre direções (dado real, medido). Fontes de luz intensas ficam cortadas.',
     radiometry: 'Linear, relativo à exposição de referência da primeira direção. Curva de resposta assumida: sRGB.',
   };
 }
