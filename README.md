@@ -4,182 +4,182 @@
 
 # LightField
 
-**Captura HDRI 360° no iPhone, direto no navegador.**<br>
-Bracketing real de exposição, fusão HDR linear e exportação OpenEXR / Radiance para o Blender. Sem app nativo, sem servidor, sem custo.
+**360° HDRI capture on the iPhone, straight from the browser.**<br>
+Real exposure bracketing, linear HDR merge and OpenEXR / Radiance export for Blender. No native app, no server, no cost.
 
-[![Testes e publicação](https://github.com/Bernardo-vignatti/lightfield/actions/workflows/pages.yml/badge.svg)](https://github.com/Bernardo-vignatti/lightfield/actions/workflows/pages.yml)
-[![Licença MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-5de0bd)](LICENSE)
+[![Tests and deploy](https://github.com/Bernardo-vignatti/lightfield/actions/workflows/pages.yml/badge.svg)](https://github.com/Bernardo-vignatti/lightfield/actions/workflows/pages.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-5de0bd)](LICENSE)
 ![PWA](https://img.shields.io/badge/PWA-Safari%20iOS-14191d)
-![Dependências](https://img.shields.io/badge/depend%C3%AAncias-0-5de0bd)
+![Dependencies](https://img.shields.io/badge/dependencies-0-5de0bd)
 ![Blender](https://img.shields.io/badge/Blender-5.3-e87d0d?logo=blender&logoColor=white)
 
-[**Abrir o app**](https://bernardo-vignatti.github.io/lightfield/) · [Diagnóstico do iPhone](https://bernardo-vignatti.github.io/lightfield/diagnostico.html) · [Plano técnico](docs/PLANO_TECNICO.md)
+[**Open the app**](https://bernardo-vignatti.github.io/lightfield/) · [Leia em português](README.pt-BR.md) · [iPhone diagnostics](https://bernardo-vignatti.github.io/lightfield/diagnostico.html) · [Technical plan (pt-BR)](docs/PLANO_TECNICO.md)
 
-<img src="docs/images/hero.png" alt="Telas do LightField: captura guiada, panorama processado e mapa de cobertura" width="100%">
+<img src="docs/images/hero.png" alt="LightField screens: guided capture, processed panorama and coverage map" width="100%">
 
 </div>
 
-## Por que existe
+## Why it exists
 
-Um HDRI feito no próprio set ilumina e reflete o CGI com a luz real do lugar. As ferramentas para isso costumam exigir câmera dedicada, tripé panorâmico e software pago. O LightField tenta o caminho mais acessível: o iPhone que já está no bolso, guiado ponto a ponto, com o processamento todo feito no aparelho.
+An HDRI shot on set lights and reflects CGI with the real light of the place. The usual tools need a dedicated camera, a panoramic tripod and paid software. LightField tries the most accessible path: the iPhone already in your pocket, guided point by point, with all processing done on the device.
 
-O projeto segue uma regra: **nunca fingir HDR**. A exposição de cada foto é medida nos próprios pixels. Se o navegador ignorar o pedido de exposição, o resultado é rotulado como LDR, com nome de arquivo e relatório dizendo isso.
+The project follows one rule: **never fake HDR**. The exposure of each photo is measured from its own pixels. If the browser ignores the exposure request, the result is labeled LDR in the file name and in the report.
 
-## Recursos
+## Features
 
 | | |
 |---|---|
-| 🎯 **Captura guiada** | Alvos numa esfera virtual (360° × 180°, zênite e nadir). O plano é calculado a partir do campo de visão real da câmera, e o disparo é automático quando o alvo fica alinhado e estável. |
-| 📸 **Bracketing real** | Usa obturador (`exposureTime`) ou compensação (`exposureCompensation`) quando o navegador expõe, espera a exposição estabilizar e registra a EV pedida, a informada e a **medida**. |
-| 🧮 **Fusão HDR linear** | Alinhamento MTB entre exposições, pesos por confiança, rejeição de fantasmas e EV verificada nos pixels. |
-| 🌐 **Costura esférica** | Projeção equiretangular 2:1, correção da deriva do giroscópio por correlação de imagem, compensação de exposição entre direções e preenchimento de lacunas. |
-| 🔭 **Autocalibração** | O campo de visão real é estimado pelas próprias sobreposições (ou lido do EXIF da foto). Não depende de calibração manual. |
-| 🌗 **Exposição por EXIF** | Com `takePhoto`, cada foto traz tempo de exposição e ISO reais. As direções são normalizadas por física, não por estimativa, e pixels estourados dão lugar a quadros vizinhos mais escuros. |
-| 💾 **Exportação** | **OpenEXR** (half float, compressão ZIP) e **Radiance .hdr** lineares, prévia JPEG com tone mapping e ZIP da sessão com os originais e os metadados. |
-| 📴 **Offline e privado** | PWA instalável, IndexedDB, service worker. Nenhuma foto, localização ou metadado sai do aparelho. |
-| 🧪 **Modo demonstração** | Fluxo completo com um panorama de exemplo, sinalizado como **simulado** em todas as telas. |
-| 🩺 **Diagnóstico** | Página que testa no aparelho o que o Safari realmente permite, medindo o efeito no brilho e não só o que a API anuncia. |
+| 🎯 **Guided capture** | Targets on a virtual sphere, planned from the camera's real field of view. The shutter fires when you are aligned and steady. |
+| 📸 **Real bracketing** | Uses shutter or exposure compensation when the browser exposes them, and records requested, reported and **measured** EV. |
+| 🧮 **Linear HDR merge** | MTB alignment, confidence weights, ghost rejection and EV checked in the pixels. |
+| 🌐 **Spherical stitching** | 2:1 equirectangular projection, gyroscope drift correction, exposure matching and gap filling. |
+| 🔭 **Self-calibration** | The real field of view is estimated from the overlaps or read from EXIF. |
+| 🌗 **EXIF exposure** | With `takePhoto`, directions are normalized with the real exposure time and ISO. |
+| 💾 **Export** | Linear **OpenEXR** and **Radiance .hdr**, JPEG preview and a ZIP with originals and metadata. |
+| 📴 **Offline and private** | Installable PWA. No photo, location or metadata leaves the device. |
+| 🧪 **Demo mode** | The full flow with a sample panorama, marked as **simulated** on every screen. |
+| 🩺 **Diagnostics** | Tests what Safari really allows by measuring brightness, not just by reading the API. |
 
 <table>
 <tr>
-<td width="25%"><img src="docs/images/screen-capture.png" alt="Captura guiada"></td>
-<td width="25%"><img src="docs/images/screen-coverage.png" alt="Cobertura esférica"></td>
-<td width="25%"><img src="docs/images/screen-result.png" alt="Panorama processado"></td>
-<td width="25%"><img src="docs/images/screen-settings.png" alt="Configurações"></td>
+<td width="25%"><img src="docs/images/screen-capture.png" alt="Guided capture"></td>
+<td width="25%"><img src="docs/images/screen-coverage.png" alt="Spherical coverage"></td>
+<td width="25%"><img src="docs/images/screen-result.png" alt="Processed panorama"></td>
+<td width="25%"><img src="docs/images/screen-settings.png" alt="Settings"></td>
 </tr>
-<tr align="center"><td>Captura guiada</td><td>Cobertura medida</td><td>Resultado 360°</td><td>Configurações</td></tr>
+<tr align="center"><td>Guided capture</td><td>Measured coverage</td><td>360° result</td><td>Settings</td></tr>
 </table>
 
-## Testado no iPhone
+## Tested on a real iPhone
 
-Diagnóstico real em 20/12/2026 (iPhone com iOS 18.7, Safari 27.2), mais uma sessão completa de 32 direções:
+Diagnostics from December 20, 2026 (iOS 18.7, Safari 27.2), plus a full session of 32 directions:
 
-| Recurso | Resultado no aparelho |
+| Capability | Result on the device |
 |---|---|
-| Câmera traseira | 3024 × 4032 (12 MP) no vídeo e na foto |
-| `takePhoto` | ✅ funciona, com EXIF (tempo de exposição, ISO, focal) |
-| Giroscópio / movimento | ✅ 60 Hz, com permissão |
-| Balanço de branco travado | ✅ `whiteBalanceMode: manual` |
-| Zoom 0,5× (ultra-angular) | ✅ anunciado (0,5× a 10×) |
-| Controle de exposição (`exposureTime`, `exposureCompensation`, `iso`) | ❌ **não exposto pelo Safari** |
-| Processamento 4K no próprio iPhone | ✅ 4,7 s (Web Worker) |
+| Rear camera | 3024 × 4032 (12 MP) for video and photo |
+| `takePhoto` | ✅ works, with EXIF (exposure time, ISO, focal length) |
+| Gyroscope / motion | ✅ 60 Hz, with permission |
+| Locked white balance | ✅ `whiteBalanceMode: manual` |
+| 0.5× zoom (ultra-wide) | ✅ reported (0.5× to 10×) |
+| Exposure control (`exposureTime`, `exposureCompensation`, `iso`) | ❌ **not exposed by Safari** |
+| 4K processing on the iPhone | ✅ 4.7 s (Web Worker) |
 
-**Conclusão:** hoje o Safari não permite bracketing real. O LightField detecta isso e entrega um panorama **LDR**, rotulado como LDR. A faixa além de um único quadro vem só da autoexposição variar entre direções, medida e normalizada pelo EXIF. HDR verdadeiro continua disponível pela fusão de panoramas 360° externos, e o bracketing passa a funcionar automaticamente se o WebKit expuser os controles.
+**Conclusion:** Safari does not allow real bracketing today. LightField detects this and delivers an **LDR** panorama, labeled as LDR. True HDR is still available by merging external 360° panoramas, and bracketing will start working by itself if WebKit exposes the controls.
 
-## Como funciona
+## How it works
 
 ```mermaid
 flowchart LR
-  A[DeviceOrientation<br>pose de cada foto] --> C
-  B[getUserMedia<br>bracket −2 / 0 / +2 EV] --> C[Sessão<br>IndexedDB]
-  C --> D[Alinhamento MTB<br>+ EV medida]
-  D --> E[Fusão HDR<br>linear]
-  E --> F[Correção de deriva<br>NCC no yaw]
-  F --> G[Projeção<br>equiretangular]
+  A[DeviceOrientation<br>pose of each photo] --> C
+  B[getUserMedia<br>bracket −2 / 0 / +2 EV] --> C[Session<br>IndexedDB]
+  C --> D[MTB alignment<br>+ measured EV]
+  D --> E[Linear HDR<br>merge]
+  E --> F[Drift correction<br>NCC on yaw]
+  F --> G[Equirectangular<br>projection]
   G --> H[EXR / HDR]
   H --> I[Blender<br>Environment Texture]
 ```
 
-O processamento roda num **Web Worker**, então a interface não trava. Os detalhes de cada etapa, as decisões e as medições estão no [plano técnico](docs/PLANO_TECNICO.md).
+Processing runs in a **Web Worker**, so the interface does not freeze.
 
-## Usar no iPhone
+## Using it on the iPhone
 
-1. Abra **[bernardo-vignatti.github.io/lightfield](https://bernardo-vignatti.github.io/lightfield/)** no Safari.
-2. **Compartilhar › Adicionar à Tela de Início** (no iOS 26, ative *Abrir como App Web*).
-3. Abra pelo ícone e permita **Câmera** e **Movimento e Orientação**.
-4. Antes da primeira sessão: **Configurações › Calibrar campo de visão**.
-5. **Nova captura real**: fique no centro da cena e gire o corpo em torno do iPhone, na vertical. A direção encarada ao iniciar vira o centro do HDRI.
-6. **Resultado › Processar** e exporte o EXR. Exporte também o **ZIP da sessão**, porque o Safari pode apagar dados de sites.
+1. Open **[bernardo-vignatti.github.io/lightfield](https://bernardo-vignatti.github.io/lightfield/)** in Safari.
+2. **Share › Add to Home Screen** (on iOS 26, enable *Open as Web App*).
+3. Open it from the icon and allow **Camera** and **Motion & Orientation**.
+4. Before the first session, calibrate the field of view in the app's settings.
+5. Start a new real capture: stay at the center of the scene and turn your body around the iPhone, held vertically.
+6. Process the result and export the EXR. Export the **session ZIP** too, because Safari may delete website data.
 
-Para 8K, abra o app no Edge ou Chrome do PC, use **Importar ZIP** e processe lá. É o mesmo código, com mais memória.
+For 8K, open the app in Edge or Chrome on a PC, import the ZIP and process it there.
 
-## No Blender
+## In Blender
 
 ```powershell
 blender --python tools\blender\lightfield_world.py -- "LightField_sessao_4096x2048_HDR.exr" 0 1
 ```
 
-O script monta o World com *Environment Texture* em **Linear Rec.709**, *Mapping* (rotação em graus) e *Strength*. Para conferir um arquivo:
+The script builds the World with an *Environment Texture* in **Linear Rec.709**, *Mapping* (rotation in degrees) and *Strength*. To inspect a file:
 
 ```powershell
-blender --background --factory-startup --python tools\blender\check_hdri.py -- arquivo.exr
+blender --background --factory-startup --python tools\blender\check_hdri.py -- file.exr
 ```
 
-Ele mostra se a imagem é float, o valor máximo, a fração acima de 1.0, a faixa em stops e a razão luz/sombra numa esfera renderizada no Cycles. Arquivos com sufixo `_LDR` ou `_DEMO` não são HDRI verdadeiros.
+Files ending in `_LDR` or `_DEMO` are not true HDRIs.
 
-## Desenvolvimento
+## Development
 
-Requer só o **Node.js 20+**. Não há dependências npm.
+Requires only **Node.js 20+**. There are no npm dependencies.
 
 ```powershell
 npm.cmd run dev          # http://localhost:5173
-npm.cmd test             # 16 testes: geometria, fusão, costura, FOV, EXR/HDR, ZIP, pipeline completo
-npm.cmd run build        # confere o cache offline e gera dist/
-npm.cmd run screenshots  # regenera as imagens deste README (Edge headless)
+npm.cmd test             # 16 tests: geometry, merge, stitching, FOV, EXR/HDR, ZIP, full pipeline
+npm.cmd run build        # checks the offline cache and creates dist/
+npm.cmd run screenshots  # regenerates the images in this README (headless Edge)
 ```
 
-> Câmera e giroscópio do iPhone exigem **HTTPS**. O servidor local serve para a demonstração e para processar ZIPs no PC. Teste no aparelho pelo GitHub Pages.
+> The iPhone camera and gyroscope require **HTTPS**. Use the local server for the demo and for processing ZIPs on the PC.
 
-A publicação é automática: cada push na `main` roda os testes, gera o build e publica no GitHub Pages (`.github/workflows/pages.yml`).
+Every push to `main` runs the tests, builds and publishes to GitHub Pages.
 
 <details>
-<summary><b>Estrutura do projeto</b></summary>
+<summary><b>Project structure</b></summary>
 
 ```
-app/                    site publicado (PWA)
-├─ index.html           interface (Sessões, Captura, Cobertura, Resultado, Configurações)
-├─ diagnostico.html     teste de hardware no iPhone
-├─ sw.js                cache offline (network-first)
+app/                    published site (PWA)
+├─ index.html           interface
+├─ diagnostico.html     iPhone hardware test
+├─ sw.js                offline cache (network-first)
 └─ js/
-   ├─ geometry.js       orientação W3C → câmera, plano de pontos, cobertura
-   ├─ hdr.js            linearização, EV medida, alinhamento MTB, fusão
-   ├─ stitch.js         projeção, correção de deriva, ganho, preenchimento
-   ├─ pipeline.js       sessão → panorama (Web Worker)
-   ├─ writers.js        OpenEXR (half + ZIP) e Radiance RGBE
+   ├─ geometry.js       W3C orientation → camera, point plan, coverage
+   ├─ hdr.js            linearization, measured EV, MTB alignment, merge
+   ├─ stitch.js         projection, drift correction, gain, filling
+   ├─ pipeline.js       session → panorama (Web Worker)
+   ├─ writers.js        OpenEXR (half + ZIP) and Radiance RGBE
    └─ camera.js · sensors.js · store.js · zip.js · exif.js · demo.js · main.js
 tests/                  node --test
-tools/                  servidor local, build, ícones, screenshots, scripts do Blender
-docs/                   plano técnico e imagens
+tools/                  local server, build, icons, screenshots, Blender scripts
+docs/                   technical plan and images
 ```
 </details>
 
-## Validação
+## Validation
 
-| Verificação | Resultado |
+| Check | Result |
 |---|---|
-| Cobertura do plano de captura | 100% da esfera em 4 campos de visão diferentes |
-| EV medida vs. real | erro < 0,05 EV |
-| Fusão −2/0/+2 EV | erro máximo de 0,12 stop na faixa coberta |
-| Deriva do giroscópio (até 4°, imagens reais) | resíduo médio de 0,09° |
-| Câmera que ignora o pedido de exposição | classificada como **LDR** |
-| FOV errado na sessão (43° vs. 50° reais) | estimado 49,98° pelas imagens |
-| Autoexposição ±1,5 EV entre direções + EXIF | erro médio de 0,019 stop |
-| Sessão real no iPhone (32 direções) | FOV estimado por 27 pares; deriva de até 3,9° corrigida |
-| EXR/HDR no Blender 5.3.1 | float linear, sol de 5000× preservado, sem NaN/Inf |
+| Capture plan coverage | 100% of the sphere in 4 different fields of view |
+| Measured vs. real EV | error < 0.05 EV |
+| −2/0/+2 EV merge | maximum error of 0.12 stop in the covered range |
+| Gyroscope drift (up to 4°, real images) | average residual of 0.09° |
+| Camera that ignores the exposure request | classified as **LDR** |
+| Wrong FOV in the session (43° vs. 50° real) | estimated at 49.98° from the images |
+| ±1.5 EV auto-exposure between directions + EXIF | average error of 0.019 stop |
+| Real iPhone session (32 directions) | FOV estimated from 27 pairs; drift of up to 3.9° corrected |
+| EXR/HDR in Blender 5.3.1 | linear float, 5000× sun preserved, no NaN/Inf |
 
-## Limitações conhecidas
+## Known limitations
 
-- **O Safari do iPhone não expõe controle de exposição** (verificado em aparelho). Sem bracketing, o resultado é LDR: sol e lâmpadas fortes ficam cortados. O código de bracketing já está pronto para quando o WebKit liberar.
-- Sem RAW: o navegador entrega quadros de 8 bits já processados. A linearização assume a curva sRGB.
-- Pitch e roll vêm da gravidade e não são refinados. Só o yaw (a deriva) é corrigido pela imagem.
-- Parallax só desaparece girando em torno do centro óptico. Um tripé panorâmico é o ideal.
-- No iPhone, o processamento vai até 4K. O 8K fica para o PC.
+- **Safari on iPhone does not expose exposure control.** Without bracketing the result is LDR, so the sun and strong lamps are clipped.
+- No RAW: the browser delivers processed 8-bit frames, and linearization assumes the sRGB curve.
+- Pitch and roll come from gravity and are not refined. Only yaw is corrected from the image.
+- Parallax only disappears when turning around the optical center. A panoramic tripod is ideal.
+- The iPhone processes up to 4K. 8K needs a PC.
 
 ## Roadmap
 
-- [x] Captura guiada, bracketing real, fusão, costura, EXR/HDR, PWA offline
-- [x] Validação no Blender e testes automáticos
-- [x] Diagnóstico em iPhone físico; FOV automático, EXIF e ultra-angular
-- [ ] Remoção de parallax de objetos próximos (costura com otimização de seam)
-- [ ] Calibração da curva de resposta (Debevec) quando o obturador for controlável
-- [ ] Remoção do operador no nadir
+- [x] Guided capture, bracketing, merge, stitching, EXR/HDR and offline PWA
+- [x] Blender validation and automated tests
+- [x] Diagnostics on a real iPhone; automatic FOV, EXIF and ultra-wide
+- [ ] Parallax removal for nearby objects
+- [ ] Response curve calibration (Debevec) when the shutter becomes controllable
+- [ ] Operator removal at the nadir
 
-## Privacidade e segurança
+## Privacy and security
 
-Sem contas, sem analytics, sem requisições a terceiros. A Content-Security-Policy restringe scripts, estilos, workers e conexões à própria origem. As sessões ficam só no IndexedDB do aparelho e saem dele apenas quando você exporta. Veja [SECURITY.md](SECURITY.md).
+No accounts, analytics or third-party requests. The Content-Security-Policy restricts scripts, styles, workers and connections to the app's own origin. Sessions stay in the device's IndexedDB until you export them. See [SECURITY.md](SECURITY.md).
 
-## Créditos
+## Credits
 
-- Panorama de demonstração: *Ballawley Park*, Savva Zakharov / [Poly Haven](https://polyhaven.com/a/ballawley_park) (CC0).
-- Ícones: [Lucide](https://lucide.dev) (ISC), em `app/assets/LUCIDE-LICENSE`.
-- Código sob licença [MIT](LICENSE).
+- Demo panorama: *Ballawley Park*, Savva Zakharov / [Poly Haven](https://polyhaven.com/a/ballawley_park) (CC0).
+- Icons: [Lucide](https://lucide.dev) (ISC), in `app/assets/LUCIDE-LICENSE`.
+- Code under the [MIT](LICENSE) license.
